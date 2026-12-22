@@ -43,6 +43,30 @@ python display_mri.py --save axial_slice.png
 
 The command prints the volume shape, voxel size, and slice index after the image loads.
 
+## Small games
+
+The `games/` directory is for small game programs. Each game has its own folder.
+
+### Tetris
+
+Tetris (俄罗斯方块) is in `games/tetris/`. It uses Python 3 and tkinter from the standard library. From the repository root:
+
+```bash
+python games/tetris/tetris.py
+```
+
+If `python` is not available, use:
+
+```bash
+python3 games/tetris/tetris.py
+```
+
+A graphical display is required. On some Linux systems tkinter is installed separately, for example `sudo apt install python3-tk`.
+
+Controls: Left and Right move the piece, Up or X rotates clockwise, Z rotates counterclockwise, Down soft-drops, Space hard-drops, P pauses, R restarts, and Esc quits. After game over, press R or Enter to play again.
+
+More detail is in [games/tetris/README.md](games/tetris/README.md).
+
 ## How this project grows
 
 Future work is driven by [GitHub Issues](https://github.com/randall2002/MriLab/issues).
