@@ -4,4 +4,4 @@ This directory holds small game programs for MriLab. Each game lives in its own 
 
 ## Tetris
 
-俄罗斯方块 is in [tetris/](tetris/). See [tetris/README.md](tetris/README.md) for how to run it.
+俄罗斯方块 is in [tetris/](tetris/). See [tetris/README.md](tetris/README.md) for how to run it, including the in-game chat box and the `OPENAI_API_KEY` setting.

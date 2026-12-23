@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import queue
 import sys
+import threading
 from pathlib import Path
 
 # Allow `python games/tetris/tetris.py` from the repository root.
@@ -18,11 +20,13 @@ except ImportError as exc:  # pragma: no cover - depends on the local Python bui
         "On Debian or Ubuntu, install it with: sudo apt install python3-tk"
     ) from exc
 
+from chat import MISSING_KEY_MESSAGE, ChatSession
 from engine import COLORS, COLS, ROWS, SHAPES, TetrisGame
 
 CELL = 30
 BOARD_PAD = 12
 SIDEBAR = 180
+CHAT_WIDTH = 280
 BG = "#12141a"
 PANEL = "#1c2030"
 GRID = "#2a3144"
@@ -30,39 +34,149 @@ EMPTY = "#171b26"
 TEXT = "#e8ecf4"
 MUTED = "#9aa3b5"
 ACCENT = "#7ec8ff"
+CHAT_POLL_MS = 50
+
+
+def _chat_font_family(root):
+    families = set(tkfont.families(root))
+    for name in (
+        "Noto Sans CJK TC",
+        "Noto Sans CJK SC",
+        "Noto Sans CJK JP",
+        "WenQuanYi Micro Hei",
+        "Droid Sans Fallback",
+        "DejaVu Sans",
+    ):
+        if name in families:
+            return name
+    return "TkDefaultFont"
 
 
 class TetrisApp:
-    def __init__(self, root):
+    def __init__(self, root, chat=None):
         self.root = root
         self.root.title("Tetris")
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
 
         self.game = TetrisGame()
+        self.chat = chat if chat is not None else ChatSession()
         self._tick_id = None
+        self._chat_busy = False
+        self._chat_generation = 0
+        self._chat_results = queue.Queue()
 
         board_w = COLS * CELL
         board_h = ROWS * CELL
         width = BOARD_PAD * 2 + board_w + SIDEBAR
         height = BOARD_PAD * 2 + board_h
 
+        body = tk.Frame(root, bg=BG)
+        body.pack()
+
         self.canvas = tk.Canvas(
-            root,
+            body,
             width=width,
             height=height,
             bg=BG,
             highlightthickness=0,
         )
-        self.canvas.pack()
+        self.canvas.pack(side=tk.LEFT)
+        self.canvas.bind("<Button-1>", self._focus_game)
 
         self.title_font = tkfont.Font(family="DejaVu Sans", size=16, weight="bold")
         self.label_font = tkfont.Font(family="DejaVu Sans", size=11)
         self.small_font = tkfont.Font(family="DejaVu Sans", size=9)
+        chat_family = _chat_font_family(root)
+        self.chat_font = tkfont.Font(family=chat_family, size=10)
+        self.chat_title_font = tkfont.Font(family=chat_family, size=12, weight="bold")
 
+        self._build_chat(body, height)
         self._bind_keys()
+        self._show_chat_intro()
         self.redraw()
         self._schedule_tick()
+        self.canvas.focus_set()
+
+    def _build_chat(self, parent, height):
+        panel = tk.Frame(parent, bg=PANEL, width=CHAT_WIDTH, height=height)
+        panel.pack(side=tk.LEFT, fill=tk.Y)
+        panel.pack_propagate(False)
+
+        tk.Label(
+            panel,
+            text="Chat",
+            bg=PANEL,
+            fg=ACCENT,
+            font=self.chat_title_font,
+            anchor="w",
+        ).pack(fill=tk.X, padx=10, pady=(10, 4))
+
+        self.chat_status = tk.Label(
+            panel,
+            text="",
+            bg=PANEL,
+            fg=MUTED,
+            font=self.small_font,
+            anchor="w",
+            wraplength=CHAT_WIDTH - 24,
+            justify=tk.LEFT,
+        )
+        self.chat_status.pack(fill=tk.X, padx=10)
+
+        history_frame = tk.Frame(panel, bg=PANEL)
+        history_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
+
+        scrollbar = tk.Scrollbar(history_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.chat_history = tk.Text(
+            history_frame,
+            bg=EMPTY,
+            fg=TEXT,
+            insertbackground=TEXT,
+            font=self.chat_font,
+            wrap=tk.WORD,
+            relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=GRID,
+            highlightcolor=ACCENT,
+            yscrollcommand=scrollbar.set,
+            state=tk.DISABLED,
+            padx=6,
+            pady=6,
+        )
+        self.chat_history.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.chat_history.yview)
+        self.chat_history.tag_configure("you", foreground=ACCENT)
+        self.chat_history.tag_configure("assistant", foreground=TEXT)
+        self.chat_history.tag_configure("system", foreground=MUTED)
+
+        input_row = tk.Frame(panel, bg=PANEL)
+        input_row.pack(fill=tk.X, padx=10, pady=(0, 10))
+        self.chat_entry = tk.Entry(
+            input_row,
+            bg=EMPTY,
+            fg=TEXT,
+            insertbackground=TEXT,
+            font=self.chat_font,
+            relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=GRID,
+            highlightcolor=ACCENT,
+        )
+        self.chat_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4)
+        self.chat_send = tk.Button(
+            input_row,
+            text="Send",
+            command=self._send_chat,
+            bg=GRID,
+            fg=TEXT,
+            activebackground=ACCENT,
+            activeforeground=BG,
+            relief=tk.FLAT,
+            padx=8,
+        )
+        self.chat_send.pack(side=tk.LEFT, padx=(6, 0))
 
     def _bind_keys(self):
         bindings = {
@@ -84,8 +198,32 @@ class TetrisApp:
             "<Return>": lambda _e: self._restart_if_over(),
         }
         for sequence, handler in bindings.items():
-            self.root.bind(sequence, handler)
-        self.root.bind("<Escape>", lambda _e: self.root.destroy())
+            self.root.bind(sequence, lambda event, h=handler: self._on_game_key(event, h))
+        self.root.bind("<Escape>", self._on_escape)
+        self.chat_entry.bind("<Return>", self._on_chat_return)
+        self.chat_entry.bind("<Escape>", self._on_escape)
+
+    def _chat_has_focus(self):
+        widget = self.root.focus_get()
+        return widget in (self.chat_entry, self.chat_history, self.chat_send)
+
+    def _on_game_key(self, _event, handler):
+        if self._chat_has_focus():
+            return
+        handler(_event)
+
+    def _on_chat_return(self, _event):
+        self._send_chat()
+        return "break"
+
+    def _on_escape(self, _event):
+        if self._chat_has_focus():
+            self._focus_game()
+            return "break"
+        self.root.destroy()
+
+    def _focus_game(self, _event=None):
+        self.canvas.focus_set()
 
     def _act(self, action):
         if self.game.game_over:
@@ -99,6 +237,7 @@ class TetrisApp:
 
     def _restart(self):
         self.game.reset()
+        self._reset_chat()
         self.redraw()
         self._schedule_tick()
 
@@ -246,6 +385,7 @@ class TetrisApp:
             "P    pause",
             "R    restart",
             "Esc    quit",
+            "Chat   click box",
         )
         top = y + 250
         for index, line in enumerate(controls):
@@ -307,6 +447,89 @@ class TetrisApp:
             fill=MUTED,
             font=self.small_font,
         )
+
+    def _show_chat_intro(self):
+        if self.chat.has_api_key():
+            self._append_chat(
+                "Chat",
+                "Click the box, type a message, and press Enter. "
+                "The game keeps running while a reply arrives. "
+                "Click the board to use the game keys again.",
+                tag="system",
+            )
+        else:
+            self._append_chat("Chat", MISSING_KEY_MESSAGE, tag="system")
+
+    def _reset_chat(self):
+        self._chat_generation += 1
+        self._chat_busy = False
+        while True:
+            try:
+                self._chat_results.get_nowait()
+            except queue.Empty:
+                break
+        self.chat.reset()
+        self.chat_entry.delete(0, tk.END)
+        self.chat_history.configure(state=tk.NORMAL)
+        self.chat_history.delete("1.0", tk.END)
+        self.chat_history.configure(state=tk.DISABLED)
+        self._set_chat_busy(False)
+        self._show_chat_intro()
+
+    def _append_chat(self, speaker, text, tag="assistant"):
+        self.chat_history.configure(state=tk.NORMAL)
+        if self.chat_history.index("end-1c") != "1.0":
+            self.chat_history.insert(tk.END, "\n\n")
+        self.chat_history.insert(tk.END, f"{speaker}: ", tag)
+        self.chat_history.insert(tk.END, text, tag)
+        self.chat_history.configure(state=tk.DISABLED)
+        self.chat_history.see(tk.END)
+
+    def chat_text(self):
+        return self.chat_history.get("1.0", tk.END)
+
+    def _set_chat_busy(self, busy):
+        self._chat_busy = busy
+        self.chat_send.configure(state=tk.DISABLED if busy else tk.NORMAL)
+        self.chat_status.configure(text="Waiting for a reply…" if busy else "")
+
+    def _send_chat(self):
+        if self._chat_busy:
+            return
+        text = self.chat_entry.get().strip()
+        if not text:
+            return
+        self.chat_entry.delete(0, tk.END)
+        self._append_chat("You", text, tag="you")
+        if not self.chat.has_api_key():
+            self._append_chat("Chat", MISSING_KEY_MESSAGE, tag="system")
+            return
+
+        self._set_chat_busy(True)
+        generation = self._chat_generation
+
+        def worker():
+            ok, result = self.chat.ask(text)
+            self._chat_results.put((generation, ok, result))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(CHAT_POLL_MS, self._poll_chat)
+
+    def _poll_chat(self):
+        try:
+            generation, ok, result = self._chat_results.get_nowait()
+        except queue.Empty:
+            if self._chat_busy:
+                self.root.after(CHAT_POLL_MS, self._poll_chat)
+            return
+        if generation != self._chat_generation:
+            if self._chat_busy:
+                self.root.after(CHAT_POLL_MS, self._poll_chat)
+            return
+        self._set_chat_busy(False)
+        tag = "assistant" if ok else "system"
+        speaker = "Assistant" if ok else "Chat"
+        self._append_chat(speaker, result, tag=tag)
 
 
 def main():
