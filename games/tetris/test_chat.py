@@ -46,8 +46,10 @@ class RecordingPoster:
 
 class ChatSessionTests(unittest.TestCase):
     def test_reads_key_from_environment_only(self):
+        self.assertEqual(API_KEY_ENV, "DEEPSEEK_API_KEY")
         self.assertEqual(read_api_key({}), "")
         self.assertEqual(read_api_key({API_KEY_ENV: "  secret-key  "}), "secret-key")
+        self.assertEqual(read_api_key({"OPENAI_API_KEY": "other-key"}), "")
 
     def test_missing_key_does_not_call_the_network(self):
         poster = RecordingPoster([])
@@ -58,7 +60,7 @@ class ChatSessionTests(unittest.TestCase):
         self.assertEqual(poster.calls, [])
         self.assertEqual(session.history, [])
 
-    def test_successful_reply_uses_openai_chat_completions(self):
+    def test_successful_reply_uses_deepseek_chat_completions(self):
         poster = RecordingPoster([(200, completion_body("Keep stacking."))])
         session = ChatSession(api_key="test-key", poster=poster)
         ok, reply = session.ask("Any tips?")
@@ -66,10 +68,12 @@ class ChatSessionTests(unittest.TestCase):
         self.assertEqual(reply, "Keep stacking.")
         self.assertEqual(len(poster.calls), 1)
         call = poster.calls[0]
-        self.assertEqual(call["url"], "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(call["url"], "https://api.deepseek.com/chat/completions")
         self.assertEqual(call["headers"]["Authorization"], "Bearer test-key")
         self.assertEqual(call["payload"]["model"], DEFAULT_MODEL)
-        self.assertEqual(call["payload"]["reasoning_effort"], "none")
+        self.assertEqual(DEFAULT_MODEL, "deepseek-flash")
+        self.assertEqual(call["payload"]["thinking"], {"type": "disabled"})
+        self.assertEqual(call["payload"]["stream"], False)
         roles = [item["role"] for item in call["payload"]["messages"]]
         self.assertEqual(roles, ["system", "user"])
         self.assertEqual(call["payload"]["messages"][1]["content"], "Any tips?")
@@ -129,6 +133,16 @@ class ChatSessionTests(unittest.TestCase):
         ok, message = session.ask("hello")
         self.assertFalse(ok)
         self.assertIn("API key was rejected", message)
+        self.assertIn("game can still be played", message)
+        self.assertNotIn("test-key", message)
+
+    def test_insufficient_balance_is_reported(self):
+        body = json.dumps({"error": {"message": "Insufficient Balance"}})
+        poster = RecordingPoster([(402, body)])
+        session = ChatSession(api_key="test-key", poster=poster)
+        ok, message = session.ask("hello")
+        self.assertFalse(ok)
+        self.assertIn("insufficient balance", message)
         self.assertIn("game can still be played", message)
         self.assertNotIn("test-key", message)
 

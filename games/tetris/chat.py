@@ -1,4 +1,4 @@
-"""In-game Tetris chat using the OpenAI Chat Completions HTTP API."""
+"""In-game Tetris chat using the DeepSeek Chat Completions HTTP API."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ import os
 import urllib.error
 import urllib.request
 
-API_KEY_ENV = "OPENAI_API_KEY"
-MODEL_ENV = "OPENAI_MODEL"
-DEFAULT_MODEL = "gpt-6-luna"
-DEFAULT_BASE_URL = "https://api.openai.com/v1"
+API_KEY_ENV = "DEEPSEEK_API_KEY"
+MODEL_ENV = "DEEPSEEK_MODEL"
+DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_BASE_URL = "https://api.deepseek.com"
 REQUEST_TIMEOUT_S = 30
-MAX_COMPLETION_TOKENS = 400
+MAX_TOKENS = 400
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant in a Tetris game window. "
@@ -21,7 +21,7 @@ SYSTEM_PROMPT = (
 )
 
 MISSING_KEY_MESSAGE = (
-    "Chat is unavailable: OPENAI_API_KEY is not set. "
+    "Chat is unavailable: DEEPSEEK_API_KEY is not set. "
     "The game can still be played. "
     "See games/tetris/README.md for how to add a key."
 )
@@ -36,7 +36,7 @@ def read_api_key(environ=None):
 
 
 def read_model(environ=None):
-    """Return the model name, defaulting to GPT-6 Luna."""
+    """Return the model name, defaulting to DeepSeek Flash."""
     source = os.environ if environ is None else environ
     return (source.get(MODEL_ENV) or "").strip() or DEFAULT_MODEL
 
@@ -54,9 +54,9 @@ def default_poster(url, headers, payload, timeout):
 
 
 class ChatSession:
-    """One game's chat history and OpenAI requests.
+    """One game's chat history and DeepSeek requests.
 
-    The API key is read from OPENAI_API_KEY unless a caller passes one in,
+    The API key is read from DEEPSEEK_API_KEY unless a caller passes one in,
     which tests use with a fake HTTP poster.
     """
 
@@ -101,8 +101,9 @@ class ChatSession:
         payload = {
             "model": self.model,
             "messages": self.request_messages(),
-            "max_completion_tokens": MAX_COMPLETION_TOKENS,
-            "reasoning_effort": "none",
+            "max_tokens": MAX_TOKENS,
+            "thinking": {"type": "disabled"},
+            "stream": False,
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -157,11 +158,17 @@ class ChatSession:
                 "Chat failed: the API key was rejected. "
                 f"Check {API_KEY_ENV}. {GAME_STILL_PLAYABLE}"
             )
+        if status == 402:
+            extra = f" {detail}" if detail else ""
+            return (
+                "Chat failed: the DeepSeek account has insufficient balance."
+                f"{extra} {GAME_STILL_PLAYABLE}"
+            )
         if status == 429:
             extra = f" {detail}" if detail else ""
             return (
                 "Chat failed: the service refused the request because of a "
-                f"rate limit or empty credit balance.{extra} {GAME_STILL_PLAYABLE}"
+                f"rate limit.{extra} {GAME_STILL_PLAYABLE}"
             )
         extra = f" {detail}" if detail else ""
         return (
