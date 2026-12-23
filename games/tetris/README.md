@@ -28,7 +28,7 @@ A graphical display is required.
 | Up or X | Rotate clockwise |
 | Z | Rotate counterclockwise |
 | Down | Soft drop |
-| Space | Hard drop |
+| Space or Page Down | Hard drop |
 | P | Pause or resume |
 | R | Restart |
 | Enter | Restart after game over |
@@ -42,4 +42,10 @@ The rules can be checked without opening a window:
 
 ```bash
 python3 games/tetris/test_engine.py
+```
+
+Key bindings, including Page Down, can be checked when a graphical display is available:
+
+```bash
+python3 games/tetris/test_controls.py
 ```
