@@ -65,7 +65,7 @@ A graphical display is required. On some Linux systems tkinter is installed sepa
 
 Controls: Left and Right move the piece, Up or X rotates clockwise, Z rotates counterclockwise, Down soft-drops, Space or Page Down hard-drops, P pauses, R restarts, and Esc quits. After game over, press R or Enter to play again.
 
-More detail is in [games/tetris/README.md](games/tetris/README.md).
+A chat box sits beside the board. Click it, type a message, and press Enter. DeepSeek answers in the box while the game keeps running. Chat needs the `DEEPSEEK_API_KEY` environment variable. If the key is missing, Tetris still plays. How to set the key on Windows and use chat is in [games/tetris/README.md](games/tetris/README.md).
 
 ## How this project grows
 
