@@ -63,7 +63,7 @@ python3 games/tetris/tetris.py
 
 A graphical display is required. On some Linux systems tkinter is installed separately, for example `sudo apt install python3-tk`.
 
-Controls: Left and Right move the piece, Up or X rotates clockwise, Z rotates counterclockwise, Down soft-drops, Space hard-drops, P pauses, R restarts, and Esc quits. After game over, press R or Enter to play again.
+Controls: Left and Right move the piece, Up or X rotates clockwise, Z rotates counterclockwise, Down soft-drops, Space or Page Down hard-drops, P pauses, R restarts, and Esc quits. After game over, press R or Enter to play again.
 
 More detail is in [games/tetris/README.md](games/tetris/README.md).
 

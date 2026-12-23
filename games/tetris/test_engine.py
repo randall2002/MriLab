@@ -67,6 +67,16 @@ class TetrisEngineTests(unittest.TestCase):
         self.assertTrue(game.soft_drop())
         self.assertEqual(game.current.y, start_y + 1)
 
+    def test_hard_drop_lands_on_the_floor_in_one_action(self):
+        game = self.make_game()
+        first = game.current.kind
+        ghost = game.ghost_cells()
+        game.hard_drop()
+        locked = {(x, y) for x, y, kind in game.occupied_cells() if kind == first}
+        self.assertEqual(locked, set(ghost))
+        self.assertIsNotNone(game.current)
+        self.assertNotEqual(set(game.current.cells()), set(ghost))
+
     def test_full_line_is_cleared_and_scored(self):
         game = self.make_game()
         game.board[ROWS - 1] = ["I"] * COLS
