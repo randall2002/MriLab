@@ -20,7 +20,7 @@ except ImportError as exc:  # pragma: no cover - depends on the local Python bui
         "On Debian or Ubuntu, install it with: sudo apt install python3-tk"
     ) from exc
 
-from chat import MISSING_KEY_MESSAGE, ChatSession
+from chat import PROVIDER_DEEPSEEK, PROVIDER_ECNU, ChatSession
 from engine import COLORS, COLS, ROWS, SHAPES, TetrisGame
 
 CELL = 30
@@ -111,6 +111,39 @@ class TetrisApp:
             font=self.chat_title_font,
             anchor="w",
         ).pack(fill=tk.X, padx=10, pady=(10, 4))
+
+        provider_row = tk.Frame(panel, bg=PANEL)
+        provider_row.pack(fill=tk.X, padx=10, pady=(0, 4))
+        tk.Label(
+            provider_row,
+            text="Provider",
+            bg=PANEL,
+            fg=MUTED,
+            font=self.small_font,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        self.provider_var = tk.StringVar(value=self.chat.provider)
+        self.provider_buttons = []
+        for provider_id, label in (
+            (PROVIDER_DEEPSEEK, "DeepSeek"),
+            (PROVIDER_ECNU, "ECNU"),
+        ):
+            button = tk.Radiobutton(
+                provider_row,
+                text=label,
+                value=provider_id,
+                variable=self.provider_var,
+                command=self._on_provider_change,
+                bg=PANEL,
+                fg=TEXT,
+                selectcolor=EMPTY,
+                activebackground=PANEL,
+                activeforeground=ACCENT,
+                highlightthickness=0,
+                font=self.small_font,
+            )
+            button.pack(side=tk.LEFT, padx=(8, 0))
+            self.provider_buttons.append(button)
 
         self.chat_status = tk.Label(
             panel,
@@ -205,7 +238,19 @@ class TetrisApp:
 
     def _chat_has_focus(self):
         widget = self.root.focus_get()
-        return widget in (self.chat_entry, self.chat_history, self.chat_send)
+        return widget in (
+            self.chat_entry,
+            self.chat_history,
+            self.chat_send,
+            *self.provider_buttons,
+        )
+
+    def _on_provider_change(self):
+        provider = self.provider_var.get()
+        if provider == self.chat.provider:
+            return
+        self.chat.set_provider(provider)
+        self._reset_chat()
 
     def _on_game_key(self, _event, handler):
         if self._chat_has_focus():
@@ -452,13 +497,14 @@ class TetrisApp:
         if self.chat.has_api_key():
             self._append_chat(
                 "Chat",
+                "Choose DeepSeek or ECNU above. "
                 "Click the box, type a message, and press Enter. "
                 "The game keeps running while a reply arrives. "
                 "Click the board to use the game keys again.",
                 tag="system",
             )
         else:
-            self._append_chat("Chat", MISSING_KEY_MESSAGE, tag="system")
+            self._append_chat("Chat", self.chat.missing_key_message(), tag="system")
 
     def _reset_chat(self):
         self._chat_generation += 1
@@ -502,7 +548,7 @@ class TetrisApp:
         self.chat_entry.delete(0, tk.END)
         self._append_chat("You", text, tag="you")
         if not self.chat.has_api_key():
-            self._append_chat("Chat", MISSING_KEY_MESSAGE, tag="system")
+            self._append_chat("Chat", self.chat.missing_key_message(), tag="system")
             return
 
         self._set_chat_busy(True)
