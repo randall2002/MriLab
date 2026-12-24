@@ -14,7 +14,13 @@ try:
 except ImportError:  # pragma: no cover
     tk = None
 
-from chat import MISSING_KEY_MESSAGE, ChatSession
+from chat import (
+    ECNU_MISSING_KEY_MESSAGE,
+    MISSING_KEY_MESSAGE,
+    PROVIDER_DEEPSEEK,
+    PROVIDER_ECNU,
+    ChatSession,
+)
 from tetris import TetrisApp
 
 
@@ -29,7 +35,9 @@ class TetrisControlTests(unittest.TestCase):
             self.root = tk.Tk()
         except tk.TclError as exc:  # pragma: no cover - headless environments
             self.skipTest(f"no graphical display: {exc}")
-        self.app = TetrisApp(self.root, chat=ChatSession(api_key="", poster=self._no_network))
+        self.app = TetrisApp(
+            self.root, chat=ChatSession(environ={}, poster=self._no_network)
+        )
         if self.app._tick_id is not None:
             self.root.after_cancel(self.app._tick_id)
             self.app._tick_id = None
@@ -126,6 +134,40 @@ class TetrisControlTests(unittest.TestCase):
         self.press("r")
         self.assertNotIn("You: keep this", self.app.chat_text())
         self.assertEqual(self.app.chat.history, [])
+
+    def test_provider_choice_defaults_to_deepseek(self):
+        self.assertEqual(self.app.provider_var.get(), PROVIDER_DEEPSEEK)
+        self.assertEqual(self.app.chat.provider, PROVIDER_DEEPSEEK)
+        labels = [button.cget("text") for button in self.app.provider_buttons]
+        self.assertEqual(labels, ["DeepSeek", "ECNU"])
+
+    def test_choosing_ecnu_without_a_key_shows_the_reason_and_keeps_playing(self):
+        self.app.provider_buttons[1].invoke()
+        self.root.update()
+        self.assertEqual(self.app.provider_var.get(), PROVIDER_ECNU)
+        self.assertEqual(self.app.chat.provider, PROVIDER_ECNU)
+        self.assertIn(ECNU_MISSING_KEY_MESSAGE, self.app.chat_text())
+        self.app.chat_entry.focus_force()
+        self.app.chat_entry.insert(0, "hello")
+        self.app._send_chat()
+        self.root.update()
+        self.assertIn("You: hello", self.app.chat_text())
+        self.assertIn(ECNU_MISSING_KEY_MESSAGE, self.app.chat_text())
+        start_y = self.app.game.current.y
+        self.press("<Down>")
+        self.assertEqual(self.app.game.current.y, start_y + 1)
+
+    def test_choosing_a_provider_does_not_trigger_game_controls(self):
+        start_x = self.app.game.current.x
+        start_y = self.app.game.current.y
+        self.app.provider_buttons[1].focus_force()
+        self.root.update()
+        self.app.provider_buttons[1].event_generate("p", when="now")
+        self.app.provider_buttons[1].event_generate("<Left>", when="now")
+        self.root.update()
+        self.assertFalse(self.app.game.paused)
+        self.assertEqual(self.app.game.current.x, start_x)
+        self.assertEqual(self.app.game.current.y, start_y)
 
 
 @unittest.skipIf(tk is None, "tkinter is required for control tests")

@@ -1,4 +1,4 @@
-"""In-game Tetris chat using the DeepSeek Chat Completions HTTP API."""
+"""In-game Tetris chat using DeepSeek or ECNU Chat Completions HTTP APIs."""
 
 from __future__ import annotations
 
@@ -7,10 +7,20 @@ import os
 import urllib.error
 import urllib.request
 
+PROVIDER_DEEPSEEK = "deepseek"
+PROVIDER_ECNU = "ecnu"
+DEFAULT_PROVIDER = PROVIDER_DEEPSEEK
+
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 MODEL_ENV = "DEEPSEEK_MODEL"
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
+
+ECNU_API_KEY_ENV = "ECNU_OPENAI_API_KEY"
+ECNU_MODEL_ENV = "ECNU_MODEL"
+ECNU_DEFAULT_MODEL = "ecnu-plus"
+ECNU_BASE_URL = "https://chat.ecnu.edu.cn/open/api/v1"
+
 REQUEST_TIMEOUT_S = 30
 MAX_TOKENS = 400
 
@@ -20,25 +30,63 @@ SYSTEM_PROMPT = (
     "Reply in the same language the player uses."
 )
 
-MISSING_KEY_MESSAGE = (
-    "Chat is unavailable: DEEPSEEK_API_KEY is not set. "
-    "The game can still be played. "
-    "See games/tetris/README.md for how to add a key."
-)
-
 GAME_STILL_PLAYABLE = "The game can still be played."
 
+PROVIDERS = {
+    PROVIDER_DEEPSEEK: {
+        "label": "DeepSeek",
+        "api_key_env": API_KEY_ENV,
+        "model_env": MODEL_ENV,
+        "default_model": DEFAULT_MODEL,
+        "base_url": DEFAULT_BASE_URL,
+    },
+    PROVIDER_ECNU: {
+        "label": "ECNU",
+        "api_key_env": ECNU_API_KEY_ENV,
+        "model_env": ECNU_MODEL_ENV,
+        "default_model": ECNU_DEFAULT_MODEL,
+        "base_url": ECNU_BASE_URL,
+    },
+}
 
-def read_api_key(environ=None):
-    """Return the API key from the environment, or an empty string."""
+
+def normalize_provider(provider):
+    """Return a known provider id, defaulting to DeepSeek."""
+    value = (provider or "").strip().lower()
+    if value in PROVIDERS:
+        return value
+    return DEFAULT_PROVIDER
+
+
+def provider_spec(provider):
+    return PROVIDERS[normalize_provider(provider)]
+
+
+def missing_key_message(provider=DEFAULT_PROVIDER):
+    spec = provider_spec(provider)
+    return (
+        f"Chat is unavailable: {spec['api_key_env']} is not set. "
+        "The game can still be played. "
+        "See games/tetris/README.md for how to add a key."
+    )
+
+
+MISSING_KEY_MESSAGE = missing_key_message(PROVIDER_DEEPSEEK)
+ECNU_MISSING_KEY_MESSAGE = missing_key_message(PROVIDER_ECNU)
+
+
+def read_api_key(environ=None, provider=DEFAULT_PROVIDER):
+    """Return the selected provider's API key from the environment, or an empty string."""
     source = os.environ if environ is None else environ
-    return (source.get(API_KEY_ENV) or "").strip()
+    env_name = provider_spec(provider)["api_key_env"]
+    return (source.get(env_name) or "").strip()
 
 
-def read_model(environ=None):
-    """Return the model name, defaulting to DeepSeek Flash."""
+def read_model(environ=None, provider=DEFAULT_PROVIDER):
+    """Return the model name for the selected provider."""
     source = os.environ if environ is None else environ
-    return (source.get(MODEL_ENV) or "").strip() or DEFAULT_MODEL
+    spec = provider_spec(provider)
+    return (source.get(spec["model_env"]) or "").strip() or spec["default_model"]
 
 
 def default_poster(url, headers, payload, timeout):
@@ -54,10 +102,10 @@ def default_poster(url, headers, payload, timeout):
 
 
 class ChatSession:
-    """One game's chat history and DeepSeek requests.
+    """One game's chat history and requests to the selected provider.
 
-    The API key is read from DEEPSEEK_API_KEY unless a caller passes one in,
-    which tests use with a fake HTTP poster.
+    The API key is read from the selected provider's environment variable
+    unless a caller passes one in, which tests use with a fake HTTP poster.
     """
 
     def __init__(
@@ -65,19 +113,56 @@ class ChatSession:
         api_key=None,
         model=None,
         poster=None,
-        base_url=DEFAULT_BASE_URL,
+        base_url=None,
         timeout=REQUEST_TIMEOUT_S,
         environ=None,
+        provider=DEFAULT_PROVIDER,
     ):
-        self.api_key = read_api_key(environ) if api_key is None else (api_key or "").strip()
-        self.model = read_model(environ) if model is None else (model or DEFAULT_MODEL)
+        self.environ = environ
+        self.provider = normalize_provider(provider)
+        self._explicit_api_key = api_key is not None
+        self._explicit_model = model is not None
+        self._explicit_base_url = base_url is not None
+        spec = provider_spec(self.provider)
+        self.api_key = (
+            read_api_key(environ, self.provider)
+            if api_key is None
+            else (api_key or "").strip()
+        )
+        self.model = (
+            read_model(environ, self.provider) if model is None else (model or spec["default_model"])
+        )
         self.poster = poster if poster is not None else default_poster
-        self.base_url = base_url.rstrip("/")
+        chosen_base = spec["base_url"] if base_url is None else base_url
+        self.base_url = chosen_base.rstrip("/")
         self.timeout = timeout
         self.history = []
 
+    @property
+    def api_key_env(self):
+        return provider_spec(self.provider)["api_key_env"]
+
+    @property
+    def provider_label(self):
+        return provider_spec(self.provider)["label"]
+
+    def missing_key_message(self):
+        return missing_key_message(self.provider)
+
     def has_api_key(self):
         return bool(self.api_key)
+
+    def set_provider(self, provider):
+        """Switch providers, re-read that provider's key, and drop this conversation."""
+        self.provider = normalize_provider(provider)
+        spec = provider_spec(self.provider)
+        if not self._explicit_api_key:
+            self.api_key = read_api_key(self.environ, self.provider)
+        if not self._explicit_model:
+            self.model = read_model(self.environ, self.provider)
+        if not self._explicit_base_url:
+            self.base_url = spec["base_url"].rstrip("/")
+        self.reset()
 
     def reset(self):
         """Drop this game's conversation."""
@@ -95,7 +180,7 @@ class ChatSession:
         if not text:
             return False, "Type a message first."
         if not self.api_key:
-            return False, MISSING_KEY_MESSAGE
+            return False, self.missing_key_message()
 
         self.history.append({"role": "user", "content": text})
         payload = {
@@ -156,12 +241,12 @@ class ChatSession:
         if status == 401:
             return (
                 "Chat failed: the API key was rejected. "
-                f"Check {API_KEY_ENV}. {GAME_STILL_PLAYABLE}"
+                f"Check {self.api_key_env}. {GAME_STILL_PLAYABLE}"
             )
         if status == 402:
             extra = f" {detail}" if detail else ""
             return (
-                "Chat failed: the DeepSeek account has insufficient balance."
+                f"Chat failed: the {self.provider_label} account has insufficient balance."
                 f"{extra} {GAME_STILL_PLAYABLE}"
             )
         if status == 429:
